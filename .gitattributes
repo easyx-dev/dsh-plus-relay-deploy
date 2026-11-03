@@ -1,0 +1,35 @@
+# ─────────────────────────────────────────────────────────────
+# 跨平台一致性
+#
+# 这个仓库是部署入口：可能在 Windows 上 clone、编辑后推回、再由 Linux 拉取执行。
+# 两件事必须固定，否则坏得很隐蔽：
+#
+#   1. 行尾 —— .sh 被转成 CRLF 后，Linux 上会报
+#      "/usr/bin/env: 'sh\r': No such file or directory"，看起来像缺解释器。
+#   2. 可执行位 —— gen-frp-tls.sh 丢了 +x 就是 "Permission denied"。
+# ─────────────────────────────────────────────────────────────
+
+# 默认：库内统一 LF，检出时按平台转换
+* text=auto eol=lf
+
+# 明确按文本处理
+*.md          text eol=lf
+*.yml         text eol=lf
+*.yaml        text eol=lf
+*.toml        text eol=lf
+*.sh          text eol=lf
+*.example     text eol=lf
+.gitignore    text eol=lf
+.gitattributes text eol=lf
+
+# 二进制：不做任何行尾转换
+*.crt      binary
+*.key      binary
+*.pem      binary
+*.db       binary
+*.db-shm   binary
+*.db-wal   binary
+*.tar.gz   binary
+
+# 入口脚本必须是可执行（配合 git 记录的 100755 权限位）
+gen-frp-tls.sh  text eol=lf

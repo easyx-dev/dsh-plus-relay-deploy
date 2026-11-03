@@ -1,0 +1,57 @@
+# frps 配置（**开发环境**）：给本地跑 relay 时用，不要用于生产。
+#
+# 与生产 frps.toml 的差异只有三处，其余保持完全一致——这样开发时验证到的
+# 行为（TLS、端口代理封死、代理数限制、钩子判定）与生产是同一条路径：
+#
+#   1. 钩子地址 → host.docker.internal:7788
+#      生产用容器服务名 dsh-relay-app:3000；开发时 relay 跑在宿主（Vite，7788）。
+#      macOS / Docker Desktop 上 host.docker.internal 指向宿主。
+#
+#   2. TLS 用自签证书（由 dev-frps.sh 调 gen-frp-tls.sh 生成）
+#      生产证书由部署机自己签发；开发用同一套脚本即可，frpc 侧配 trustedCaFile。
+#
+#   3. 日志级别 debug
+#      开发时看得到 Login/NewProxy 的判定细节，生产保持 info。
+#
+# 端口（7443 接入 / 8080 vhost / 7500 管理）与生产保持一致，
+# 这样插件下发的 frpc 配置不需要针对开发环境特判。
+
+bindAddr = "0.0.0.0"
+bindPort = 7443
+
+# 必须 0.0.0.0：relay 跑在宿主、frps 在容器，绑 loopback 宿主连不上。
+# 容器端口只映射到 127.0.0.1（见 dev-frps.sh），不对局域网与公网暴露。
+proxyBindAddr = "0.0.0.0"
+vhostHTTPPort = 8080
+
+# 与生产一致：强制 TLS。开发也用自签证书，避免「开发跳过了 TLS，上线才炸」。
+# ★ 与生产一致：关掉 TCP 多路复用，让应用层心跳生效。
+# 开着 tcpMux 时 frp 会把 heartbeatTimeout 设为 -1，frpc 就不发 msg.Ping，
+# relay 收不到心跳 → 设备永远显示离线（详见 frps.toml 里的说明）。
+transport.tcpMux = false
+
+transport.tls.force = true
+transport.tls.certFile = "/etc/frp/tls/frps.crt"
+transport.tls.keyFile = "/etc/frp/tls/frps.key"
+
+auth.method = "token"
+auth.token = "{{ .Envs.FRP_AUTH_TOKEN }}"
+
+# 与生产一致的三条防线（不要因为「开发图方便」放开，否则验不到真实行为）
+allowPorts = []
+maxPortsPerClient = 1
+
+webServer.addr = "127.0.0.1"
+webServer.port = 7500
+enablePrometheus = true
+
+log.to = "console"
+log.level = "debug"
+
+# 钩子：开发时 relay 在宿主，端口 7788。
+# 密钥同样走**路径段**（frps 不支持自定义请求头，查询串会被它拼坏）。
+[[httpPlugins]]
+name = "relay-auth"
+addr = "host.docker.internal:7788"
+path = "/api/frp/hooks/{{ .Envs.FRP_HOOK_SECRET }}"
+ops = ["Login", "NewProxy", "CloseProxy", "Ping"]

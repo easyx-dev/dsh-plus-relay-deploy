@@ -24,6 +24,14 @@ bindPort = 7443
 proxyBindAddr = "0.0.0.0"
 vhostHTTPPort = 8080
 
+# ★ 必须关掉 TCP 多路复用：默认 true 时 frp 会认为「多路复用自带传输层心跳」，
+# 从而把应用层的 heartbeatTimeout 设为 -1，**frpc 就不再发 msg.Ping**。
+# 而 relay 的设备在线状态正是靠 Ping 钩子维持的——不开这个开关，设备会在
+# 90 秒新鲜度窗口后一律判为离线，表现为页面 503、界面一直「重新连接中」。
+#
+# 两端必须一致：只关 frpc 一端会在多路复用协商阶段直接 EOF（实测）。
+transport.tcpMux = false
+
 transport.tls.force = true
 transport.tls.certFile = "/etc/frp/tls/frps.crt"
 transport.tls.keyFile = "/etc/frp/tls/frps.key"
