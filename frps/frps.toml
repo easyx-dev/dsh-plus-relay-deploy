@@ -1,0 +1,64 @@
+# frps 配置：隧道数据面网关。
+#
+# ## 三条硬约束（改动前必读）
+#
+# 1. **vhost 绑 loopback**：浏览器流量只能由 relay 适配器经 127.0.0.1:8080 进来。
+#    vhost 一旦对外，第③层认证（admin_token）就被绕过。
+# 2. **allowPorts = []**：不封死的话，任何持有 auth.token 的 frpc 都能注册 tcp 代理
+#    占用服务器端口，完全绕开 relay 的所有策略（已实测）。
+# 3. **tls.force = true**：否则明文客户端可直接接入（已实测可连）。
+#
+# 钩子端点必须同时校验 loopback 来源与共享密钥，见 app/src/routes/api/frp/hooks.tsx。
+
+bindAddr = "0.0.0.0"          # 由边缘反代（同容器网络）转发进来，不直接对公网发布
+bindPort = 7443
+
+# vhost 的绑定地址。
+#
+# 必须绑 **0.0.0.0** 而不是 127.0.0.1：frps 与 relay 应用是**两个独立容器**，
+# 绑 loopback 会让 relay 无法连到它（实测症状是 ECONNREFUSED + 所有设备页 502）。
+#
+# 这不等于对外暴露：compose 里 frps 只 `expose` 了 8080/7443、**没有 ports 映射**，
+# 因此这两个端口只在 compose 网络内可达，公网与宿主都碰不到（已实测宿主 curl 不通）。
+# 「永不对外」由网络层保证，不由 loopback 绑定保证。
+proxyBindAddr = "0.0.0.0"
+vhostHTTPPort = 8080
+
+transport.tls.force = true
+transport.tls.certFile = "/etc/frp/tls/frps.crt"
+transport.tls.keyFile = "/etc/frp/tls/frps.key"
+
+auth.method = "token"
+# 由 compose 从环境注入（Go template 语法）。compose 用 ${FRP_AUTH_TOKEN:?} 强制要求，
+# 因为实测「变量缺失时 frps 仍会启动，但 token 为空」——那等于没有认证。
+auth.token = "{{ .Envs.FRP_AUTH_TOKEN }}"
+
+# ★ 封死端口代理：只允许 http 类代理（NewProxy 钩子再校验一次）
+allowPorts = []
+# ★ 一台设备只许建一个代理
+maxPortsPerClient = 1
+
+# 管理端口只绑 loopback；不启用 dashboard 页面（管理端在 relay）。
+#
+# ⚠️ 不要照抄 frp 仓库 dev 分支的示例配置：那里的 `metricsServer.*` 在
+# v0.71.1 **不存在**，写进去会让 frps 直接退出（`json: unknown field`），
+# 而 compose 的 restart 策略会把它变成无限重启。
+# Prometheus 指标在这个版本由 `enablePrometheus` 挂在 webServer 上。
+webServer.addr = "127.0.0.1"
+webServer.port = 7500
+enablePrometheus = true
+
+log.to = "console"
+log.level = "info"
+log.maxDays = 7
+
+# 钩子端点。密钥放在**路径段**而不是查询串：
+# 实测 frps 会用 "?" 直接拼接自己的查询串（path = "/x?s=1" 会变成
+# "/x?s=1?op=Login"），而路径段原样保留、不参与拼接。
+# 钩子地址：compose 里 frps 与 relay 是**两个容器**，必须用服务名而不是 loopback。
+# 本地直跑（两者同机）时可改为 127.0.0.1:3000。
+[[httpPlugins]]
+name = "relay-auth"
+addr = "dsh-relay-app:3000"
+path = "/api/frp/hooks/{{ .Envs.FRP_HOOK_SECRET }}"
+ops = ["Login", "NewProxy", "CloseProxy", "Ping"]

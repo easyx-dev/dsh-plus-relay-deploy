@@ -1,0 +1,100 @@
+# dsh-plus-relay 部署编排（生产与自托管都用这一份）
+#
+# 用法：
+#   cp .env.example .env      # 填好必填项
+#   ./deploy.sh init          # 生成 frps 的 TLS 证书
+#   docker compose up -d
+#
+# 拓扑（详见 dsh-plus-relay 仓库的 docs/08-frp-数据面方案.md）：
+#   公网 443 → 边缘反代（唯一域名）
+#               ├─ /~!frp（仅 WS 升级，精确匹配）→ frps:7443
+#               └─ 其余 → app:3000（/d/<id>/ 走第③层认证 → frps vhost）
+#
+#   frps 的 vhost(8080) 与 app(3000) 只在容器网络内互通，不发布到宿主。
+#   宿主只暴露 APP_PORT（默认 3000），由边缘反代转发进来。
+#
+# 镜像来自 GHCR，由 dsh-plus-relay 仓库的 CI 在打 tag 时构建推送。
+# 指定的 RELAY_VERSION 必须与 CI 产出的 tag 对应，否则拉不到镜像。
+
+services:
+  app:
+    image: ghcr.io/lvyueyang/dsh-plus-relay:${RELAY_VERSION:?必须设置 RELAY_VERSION（镜像 tag，如 v1.0.0）}
+    container_name: dsh-relay-app
+    extra_hosts:
+      # 供「relay 在容器、frps 在宿主」这类非常规拓扑调试用
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-/app/data/data.db}
+      STORAGE_DIR: /app/data
+      JWT_SECRET: ${JWT_SECRET:?必须设置 JWT_SECRET（至少 32 字符）}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      # 认证 Cookie 的 Secure 标志。线上走 HTTPS 时留空（生产默认 true）；
+      # 尚未启用 HTTPS 时必须设为 false，否则浏览器不保存 Cookie，登录后会被打回登录页。
+      COOKIE_SECURE: ${COOKIE_SECURE:-}
+      # 对外 origin：只有配成 https:// 才会启用「强制 HTTPS + HSTS」。
+      RELAY_PUBLIC_ORIGIN: ${RELAY_PUBLIC_ORIGIN:-}
+      HSTS_INCLUDE_SUBDOMAINS: ${HSTS_INCLUDE_SUBDOMAINS:-}
+      HSTS_PRELOAD: ${HSTS_PRELOAD:-}
+      # 敏感系统配置的加密主密钥（启用敏感配置后即为必填）
+      CONFIG_ENCRYPTION_KEY: ${CONFIG_ENCRYPTION_KEY:-}
+      # ★ frp 钩子共享密钥：frps 每次回调 /api/frp/hooks 都带它。
+      # 未配置时端点拒绝一切请求（fail-closed），隧道会全部无法接入。
+      FRP_HOOK_SECRET: ${FRP_HOOK_SECRET:?必须设置 FRP_HOOK_SECRET（钩子端点鉴权用）}
+      # ★★ vhost 地址必须显式指向 frps 服务名。
+      # 代码默认是 127.0.0.1（本地直跑形态），但容器里那是 app 自己——
+      # frps 是独立容器，两者不共享 loopback。漏配的症状是「首页正常、
+      # 所有设备页 502」，日志里只有 ECONNREFUSED，很难第一眼归因。
+      FRP_VHOST_HOST: frps
+      FRP_VHOST_PORT: "8080"
+      # 下发给目标机的 frpc 配置用的对外地址（不配则绑定成功但不附带 frp 配置）
+      FRP_AUTH_TOKEN: ${FRP_AUTH_TOKEN:?必须设置 FRP_AUTH_TOKEN（frpc 接入凭据）}
+      RELAY_PUBLIC_HOST: ${RELAY_PUBLIC_HOST:-}
+      RELAY_PUBLIC_PORT: ${RELAY_PUBLIC_PORT:-443}
+    volumes:
+      # 单文件 SQLite 与上传/日志都在这里；备份这一个目录即可
+      - ./.volumes/app:/app/data
+    depends_on:
+      frps:
+        condition: service_started
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    mem_limit: 1g
+    mem_reservation: 256m
+    restart: unless-stopped
+
+  # 隧道数据面：只做 frpc 接入与 vhost 转发。
+  # ★ 不发布任何端口到宿主：容器外只能经 app（第③层）或边缘反代（仅 /~!frp）到达。
+  frps:
+    image: fatedier/frps:v0.71.1
+    container_name: dsh-relay-frps
+    command: ["-c", "/etc/frp/frps.toml"]
+    environment:
+      # 配置模板从这里取值；用 :? 强制非空，避免「静默以空 token 启动」
+      FRP_AUTH_TOKEN: ${FRP_AUTH_TOKEN:?必须设置 FRP_AUTH_TOKEN（frpc 接入凭据）}
+      # ★ 必须与 app 侧**同一个值**：frps 用它模板化钩子的路径段。
+      # 漏传的后果很隐蔽——模板渲染成 /api/frp/hooks/（空密钥），relay 判定
+      # 「密钥缺失」直接 403，而 frpc 只看到一句 send Login request to plugin error。
+      FRP_HOOK_SECRET: ${FRP_HOOK_SECRET:?必须设置 FRP_HOOK_SECRET（钩子端点鉴权用）}
+    volumes:
+      - ./frps/frps.toml:/etc/frp/frps.toml:ro
+      - ./.volumes/frp-tls:/etc/frp/tls:ro
+    ports:
+      # frpc 接入端口，**只绑 loopback**：给宿主上的边缘反代转发 /~!frp 用。
+      # 不绑 0.0.0.0——它虽然要求 auth.token，但没有理由对公网直接可达。
+      # 若反代本身在容器里，可删掉这行改用 proxy_pass http://frps:7443。
+      - "127.0.0.1:${FRPS_BIND_PORT:-7443}:7443"
+    expose:
+      # vhost 只在 compose 网络内可达，宿主与公网都碰不到
+      - "8080"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    mem_limit: 256m
+    restart: unless-stopped
