@@ -1,6 +1,6 @@
 # dsh-plus-relay-deploy
 
-[`dsh-plus-relay`](https://github.com/lvyueyang/dsh-plus-relay) 的部署仓库：只含**编排与配置**，不含应用源码。
+[`dsh-plus-relay`](https://github.com/easyx-dev/dsh-plus-relay) 的部署仓库：只含**编排与配置**，不含应用源码。
 
 生产与自托管都用这一份：拉取本仓库 → 填 `.env` → `docker compose up -d`。
 
@@ -13,12 +13,12 @@
 | `frps/frps.toml` | frps 配置（vhost 与接入端口、钩子注册、TLS 强制） |
 | `gen-frp-tls.sh` | 生成 frps 的自签 TLS 证书 |
 
-**不含** `Dockerfile` —— 镜像由 [`dsh-plus-relay`](https://github.com/lvyueyang/dsh-plus-relay) 的 CI 在打 tag 时构建并推送到 GHCR。
+**不含** `Dockerfile` —— 镜像由 [`dsh-plus-relay`](https://github.com/easyx-dev/dsh-plus-relay) 的 CI 在打 tag 时构建并推送到 GHCR。
 
 ## 快速开始
 
 ```bash
-git clone https://github.com/lvyueyang/dsh-plus-relay-deploy.git
+git clone https://github.com/easyx-dev/dsh-plus-relay-deploy.git
 cd dsh-plus-relay-deploy
 
 cp .env.example .env
@@ -116,7 +116,7 @@ docker compose up -d
 
 - 同机多 DSH 实例只有**先接入**的那个能被访问（代理名固定为 `d-<deviceId>`）。
 - 管理端「立即断开」是清空在线状态（下次请求 503），不是物理断连；要阻止重连应吊销设备。
-- 技术细节与实测依据见 [dsh-plus-relay 的 docs/08](https://github.com/lvyueyang/dsh-plus-relay/blob/main/docs/08-frp-数据面方案.md)。
+- 技术细节与实测依据见 [dsh-plus-relay 的 docs/08](https://github.com/easyx-dev/dsh-plus-relay/blob/main/docs/08-frp-数据面方案.md)。
 ## 本地开发（只起隧道数据面）
 
 本仓库除了生产部署，也提供**开发用 frps**。完整开发流程分三个仓库：

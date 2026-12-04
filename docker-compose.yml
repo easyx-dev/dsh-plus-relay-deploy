@@ -18,7 +18,7 @@
 
 services:
   app:
-    image: ghcr.io/lvyueyang/dsh-plus-relay:${RELAY_VERSION:?必须设置 RELAY_VERSION（镜像 tag，如 v1.0.0）}
+    image: ghcr.io/easyx-dev/dsh-plus-relay:${RELAY_VERSION:?必须设置 RELAY_VERSION（镜像 tag，如 v1.0.0）}
     container_name: dsh-relay-app
     extra_hosts:
       # 供「relay 在容器、frps 在宿主」这类非常规拓扑调试用
